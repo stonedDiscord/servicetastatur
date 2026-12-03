@@ -641,11 +641,21 @@ void reinit_machine(void)
     gsg_tx[1] = 0x81;
     legacy_gsg2 = 0x7e;
     legacy_gsg3 = 0xff;
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+    // Initialization jumpers hold OutST high, independent of the clock.
+    hardware_initialization_level(true);
+#endif
     clear_and_print(2, S_REINIT);
     // Detection may resume mid-pulse. Keep the full recovery interval even
     // if the ISR switches to PROFITECH, whose normal delays are shortened.
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+    (void)recovery;
+    hardware_pause(0xfde8);
+    hardware_initialization_level(false);
+#else
     if (recovery) hardware_pause(0xfde8);
     else delay16(0xfd, 0xe8);
+#endif
     gsg_tx[0] = 0;
     gsg_tx[1] = 0;
     legacy_gsg2 = 0xff;
@@ -668,12 +678,15 @@ void scan_keypad_matrix(void)
  * exceeds a threshold. */
 void poll_machine_ready(void)
 {
+    // Preserve readiness reported during the select/release pulse. The
+    // machine may clear the live status byte again before the delays end.
+    f_input_ready = 0;
     gsg_channel = 2;
     strobe_selected_channel();
     delay16(0x07, 0xd0);
     nop_ret();
-    f_input_ready = (gsg_rx[6] == 0x0f) ? 1 : 0;
-    if (gsg_rx[6] == 0x0f)
+    if (gsg_rx[6] == 0x0f) f_input_ready = 1;
+    if (f_input_ready)
         strobe_selected_channel();
     if ((uint16_t)gsg_rx[2] + gsg_rx[1] + gsg_rx[3] >= 0x1e) {
         gsg_channel = 5;
@@ -1767,6 +1780,7 @@ bool SERVICE_KEYBOARD_ISR_ATTR firmware_receive(uint8_t gsg4, uint8_t gsg5, uint
         }
     } else {
         gsg_rx[cmd] = data;
+        if (cmd == 6 && data == 0x0f) f_input_ready = 1;
         if (cmd == 6) { reply = gsg_tx[1]; written = true; }
         if (cmd == 7) {
             reply = gsg_tx[0];
