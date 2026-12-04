@@ -32,6 +32,21 @@ SERVICE_LINK_INLINE uint8_t frameData(uint8_t gsg4, uint8_t gsg5)
     return uint8_t((gsg4 << 4) | (gsg5 >> 4));
 }
 
+// Match the ROM's GSG6 writes. An EnST edge alone does not pulse U13 /PL:
+// commands without a reply must preserve the outgoing shift state.
+SERVICE_LINK_INLINE bool selectReply(uint8_t mode, uint8_t cmd,
+                                    const volatile uint8_t *tx, bool keyPending,
+                                    uint8_t key, uint8_t &reply)
+{
+    if (cmd == 5) reply = 0x30;
+    else if (mode != 1 && cmd == 6) reply = tx[1];
+    else if (mode != 1 && cmd == 7) reply = tx[0];
+    else if (mode == 1 && cmd < 5) reply = tx[cmd];
+    else if (mode == 1 && cmd == 7 && keyPending) reply = key | 0x80;
+    else return false;
+    return true;
+}
+
 // Rolling 16-bit shift state matches cascaded 4094s, including excess clocks.
 struct ReceiveShift {
     uint16_t bits;

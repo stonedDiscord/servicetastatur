@@ -376,15 +376,7 @@ ISR(INT0_vect)
     const uint16_t frame = spiFrame;
     const uint8_t cmd = (frame >> 12) & 7;
     uint8_t reply = 0;
-    bool loadReply = false;
-    if (cmd == 5) { reply = 0x30; loadReply = true; }
-    else if (machine_mode != 1) {
-        if (cmd == 6) { reply = gsg_tx[1]; loadReply = true; }
-        else if (cmd == 7) { reply = gsg_tx[0]; loadReply = true; }
-    } else {
-        if (cmd < 5) { reply = gsg_tx[cmd]; loadReply = true; }
-        else if (cmd == 7 && f_key_pending) { reply = last_key | 0x80; loadReply = true; }
-    }
+    const bool loadReply = selectReply(machine_mode, cmd, gsg_tx, f_key_pending, last_key, reply);
     // EnST is a shift-register latch, not SPI SS. Reset SPI's byte phase
     // here so a partial idle transfer cannot reject the reply with WCOL.
     if (loadReply) {
