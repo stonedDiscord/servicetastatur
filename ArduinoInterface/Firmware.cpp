@@ -705,7 +705,7 @@ void keyswitch_menu(void)
     gsg_tx[0] = 0;
     lcd_state_csum = 0;
     clear_and_print(2, PSTR("1234 5678 >>>        <<<<"));
-    lcd_cmd(0, 0x18);                 /* shift display left */
+    lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
     scroll_display_line(2, PSTR(""));
     lcd_cmd(0, 0x0d);                 /* display on, cursor off, blink on */
     gsg_channel = 1;
@@ -739,7 +739,7 @@ void keyswitch_menu(void)
         scan_keypad_matrix();
     } while (key_code != T_Keine);
     scroll_display_line(2, PSTR(""));
-    lcd_cmd(0, 0x18);
+    lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
     scroll_display_line(2, PSTR(""));
 }
 
@@ -915,7 +915,7 @@ void edit_number_screen(uint8_t field, char type)
 
     lcd_cmd(0, 0x0f);                 /* display on, cursor on, blink on */
     do {
-        lcd_cmd(0, 0x18);            /* shift display left */
+        lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
         lcd_putc(0, 'N'); lcd_putc(0, 'r'); lcd_putc(0, ':'); lcd_putc(0, ' ');
         lcd_putc(0, gsg_rx[5] + '0');
         lcd_putc(0, gsg_rx[4] + '0');
@@ -967,6 +967,8 @@ void settings_acceptor_limit(void)
     load_gsg_channel_address();
     delay16(0x0f, 0xa0);
     do {
+        scan_keypad_matrix();
+        if (key_code == T_F4) { strobe_channel_1(); return; }
         if (gsg_rx[2] != 0) break;
     } while (gsg_rx[3] == 0);
     gsg_bus_idle();
@@ -975,11 +977,15 @@ void settings_acceptor_limit(void)
     load_gsg_channel_address();
     delay16(0x1a, 0x90);
     do {
+        scan_keypad_matrix();
+        if (key_code == T_F4) { strobe_channel_1(); return; }
         if ((uint16_t)gsg_rx[2] + gsg_rx[1] + gsg_rx[3] >= 0x1e)
             no_limits = 1;
     } while (gsg_rx[3] != 10 && !no_limits);
     gsg_bus_idle();
     do {
+        scan_keypad_matrix();
+        if (key_code == T_F4) { strobe_channel_1(); return; }
         if ((uint16_t)gsg_rx[2] + gsg_rx[1] + gsg_rx[3] >= 0x1e)
             no_limits = 1;
         sel = gsg_rx[2];
@@ -987,7 +993,7 @@ void settings_acceptor_limit(void)
 
     if (!no_limits) {
         scan_keypad_matrix();
-        lcd_cmd(0, 0x18);
+        lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
         if (gsg_rx[1] == 5) {
             scroll_display_line(2, PSTR("  350,-DM   450,-DM   550,-DM      Ende"));
             range_hi = 1;
@@ -1006,7 +1012,7 @@ void settings_acceptor_limit(void)
                     sel = key_code + 1;          /* key_code + T_F1 maps F1->2.. */
                 }
             }
-            lcd_cmd(0, 0x18);
+            lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
             /* strobe channel 6 until the machine echoes the chosen value */
             if (!range_hi) {
                 do {
@@ -1036,7 +1042,7 @@ void settings_acceptor_limit(void)
         load_gsg_channel_address();
         lcd_cmd(0, HD44780_CMD_CLEAR);
         delay16(0x1a, 0x90);
-        lcd_cmd(0, 0x18);
+        lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
         scroll_display_line(2, PSTR(""));
         gsg_bus_idle();
         do {
@@ -1095,7 +1101,7 @@ void serial_game_payout(void)
 
     lcd_cmd(0, 0x80);
     scroll_display_line(2, PSTR("Serienspiele aufbuchen !             "));
-    lcd_cmd(0, 0x18);
+    lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
     scroll_display_line(2, PSTR("  + 1       +10       +50        Stop"));
     do {
         scan_keypad_matrix();
@@ -1145,7 +1151,7 @@ void settings_miscellaneous(void)
     gsg_bus_idle();
     lcd_render_channel_values(0, 0x1e);
     delay16('N', ' ');
-    lcd_cmd(0, 0x18);
+    lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
     scroll_display_line(2, PSTR("M\xfcnzG/Z.   Li&EMP   Auff\xfcllpr Sicherheit"));
     gsg_tx[0] = 0x40;
     legacy_gsg3 = 0xfd;                            /* CODE 0x2d16 */
@@ -1161,7 +1167,7 @@ void settings_miscellaneous(void)
             keyswitch_menu();
     } while (key_code != T_Hoch);
     gsg_bus_idle();
-    lcd_cmd(0, 0x18);
+    lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
     scroll_display_line(2, PSTR("mit Service-Schalter bet\xe1tigen Ende")); /* CODE 0x2f22 */
     while (gsg_rx[2] != 0)
         hardware_service();
@@ -1277,7 +1283,7 @@ void foultest_run(void)
         delay16(0xfd, 0xe8);
     } else {
         /* checksum mismatch -> interactive foul control */
-        lcd_cmd(0, 0x18);
+        lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
         scroll_display_line(2, PSTR("siehe Foul-Tabelle !"));
         do {
             lcd_render_channel_values(0, 0x17);
@@ -1330,19 +1336,43 @@ void foul_test_screen(void)
     foultest_run();
 }
 
+// Unlike the ROM's unconditional spins, keep the console/keypad usable when
+// a machine does not acknowledge its clock request.
+static bool clock_wait_status(uint8_t expected)
+{
+    const uint32_t start = hardware_millis();
+    while (gsg_rx[7] != expected) {
+        scan_keypad_matrix();
+        if (key_code == T_Hoch || machine_mode != 2) {
+            gsg_bus_idle();
+            return false;
+        }
+        if (uint32_t(hardware_millis() - start) >= 3000) {
+            gsg_bus_idle();
+            clear_and_print(2, PSTR("Uhr: keine Antwort"));
+            lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
+            lcd_puts_g(2, PSTR("Hoch = Ende"));
+            do {
+                scan_keypad_matrix();
+            } while (key_code != T_Hoch && machine_mode == 2);
+            return false;
+        }
+    }
+    return true;
+}
+
 /* clock_date_screen (0x21a5): "Uhrzeit und Datum" screen. Reads the time, then the
  * date, from GSG channel 10 (6 BCD digits each in gsg_rx[5..0]); shows time as
- * HH:MM:SS and date as DD.MM.YY, then live-updates the clock forever (the
- * original ends in an infinite loop; exit is via device reset). */
+ * HH:MM:SS and date as DD.MM.YY. Hoch exits; missing acknowledgements
+ * produce an error after three seconds instead of trapping the menu. */
 void clock_date_screen(void)
 {
     uint8_t i, d;
     clear_and_print(2, PSTR(" Uhrzeit  und  Datum"));
     gsg_channel = 10;
     strobe_selected_channel();
-    while (gsg_rx[7] != 0x0c)
-        hardware_service();
-    lcd_cmd(0, 0x18);
+    if (!clock_wait_status(0x0c)) return;
+    lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
     for (i = 0; i < 6; i++) {
         d = gsg_rx[5 - i];
         if (i == 0 && d == 0) lcd_putc(0, ' ');
@@ -1351,8 +1381,7 @@ void clock_date_screen(void)
     }
     gsg_channel = 10;
     strobe_selected_channel();
-    while (gsg_rx[7] != 0x0d)
-        hardware_service();
+    if (!clock_wait_status(0x0d)) return;
     lcd_cmd(0, 0xce);
     delay16(0x13, 0x88);
     for (i = 0; i < 6; i++) {
@@ -1361,14 +1390,12 @@ void clock_date_screen(void)
         else                              lcd_putc(0, d + '0');
         if (i == 1 || i == 3) lcd_putc(0, '.');
     }
-    while (gsg_rx[7] != 0)
-        hardware_service();
+    if (!clock_wait_status(0)) return;
     gsg_channel = 10;
     strobe_selected_channel();
-    while (gsg_rx[7] != 0x0c)
-        hardware_service();
+    if (!clock_wait_status(0x0c)) return;
     do {
-        lcd_cmd(0, 0x18);
+        lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
         for (i = 0; i < 6; i++) {
             d = gsg_rx[5 - i];
             if (i == 0 && d == 0) lcd_putc(0, ' ');
@@ -1376,15 +1403,13 @@ void clock_date_screen(void)
             if (i == 1 || i == 3) lcd_putc(0, ':');
         }
         scan_keypad_matrix();
-    } while (key_code == T_Keine);
+    } while (key_code != T_Hoch && machine_mode == 2);
     gsg_channel = 10;
     strobe_selected_channel();
     lcd_cmd(0, 0x96);
     scroll_display_line(2, PSTR("Auf Ende warten !"));   /* CODE 0x3173 */
-    while (gsg_rx[7] != 0x0d)
-        hardware_service();
-    for (;;)            /* clock keeps running until reset */
-        hardware_service();
+    clock_wait_status(0x0d);
+    gsg_bus_idle();
 }
 
 /* endurance_test (0x2302): "Test:Dauerlauf" endurance/continuous-run test.
@@ -1414,7 +1439,7 @@ void endurance_test(void)
             scan_keypad_matrix();
         } while (key_code != T_Keine);
         last_key = key_code;
-        lcd_cmd(0, 0x18);
+        lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
         scroll_display_line(2, PSTR("ohne-Ausz  mit-Ausz"));   /* CODE 0x0193 */
         running = 0;
         do {
@@ -1476,10 +1501,10 @@ void endurance_test(void)
                 }
             } while (last_key == 0x14 && key_code != T_Hoch);
             if (gsg_rx[6] == 0x0f) {
-                lcd_cmd(0, 0x18);
+                lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
                 scroll_display_line(2, PSTR(""));
             } else {
-                lcd_cmd(0, 0x18);
+                lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
                 scroll_display_line(2, PSTR(""));
                 scroll_display_line(2, PSTR(""));
                 scroll_display_line(2, PSTR(""));
@@ -1505,11 +1530,11 @@ void statistics_print_select(uint8_t field, uint8_t arg)
         lcd_render_channel_values(0, 0x1e);
         delay16(0x1a, 0x90);
         if (gsg_rx[7] == 0x00) {
-            lcd_cmd(0, 0x18);                 /* shift display left */
+            lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
             scroll_display_line(2, PSTR("Statistikausdruck 1+5 Kassierungen     ")); /* 0x01bf */
         }
         if (gsg_rx[7] == 0x0c) {
-            lcd_cmd(0, 0x18);
+            lcd_cmd(0, HD44780_CMD_SET_DDRAM_ADDR | HD44780_LINE2_ADDR);
             scroll_display_line(2, PSTR("Statistikausdruck letzte Kassierung    ")); /* 0x01e7 */
         }
         scan_keypad_matrix();
@@ -1629,6 +1654,11 @@ void service_menu_loop(uint8_t mode)
                 if (!f_input_ready)
                     clear_and_print(2, PSTR("Service-Schalter !                     "));
                 scan_keypad_matrix();
+                if (key_code == T_Hoch && (gsg_rx[7] == 0x0c || gsg_rx[7] == 0x0d)) {
+                    gsg_channel = 10;
+                    strobe_selected_channel();
+                    strobe_channel_1();
+                }
                 if (key_code == T_F2_Hoch)
                     reinit_machine();
             } while (!f_input_ready && machine_mode != 1);
@@ -1779,8 +1809,12 @@ bool SERVICE_KEYBOARD_ISR_ATTR firmware_receive(uint8_t gsg4, uint8_t gsg5, uint
             f_key_pending = false;
         }
     } else {
-        gsg_rx[cmd] = data;
-        if (cmd == 6 && data == 0x0f) f_input_ready = 1;
+        // ROM 0x0451 indexes the nibble reversal table at 0x2c03 with
+        // GSG5[7:4]. Old-keyboard channels carry four bits, unlike the
+        // eight-bit PROFITECH payload assembled above.
+        const uint8_t nibble = ServiceKeyboard::reverseByte(gsg5) & 0x0f;
+        gsg_rx[cmd] = nibble;
+        if (cmd == 6 && nibble == 0x0f) f_input_ready = 1;
         if (cmd == 6) { reply = gsg_tx[1]; written = true; }
         if (cmd == 7) {
             reply = gsg_tx[0];

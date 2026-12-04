@@ -28,6 +28,12 @@ volatile uint16_t lcdQueueOverflows;
 volatile uint16_t linkPayloadFrames;
 volatile uint16_t linkLastFrame;
 volatile uint16_t linkCommandFrame[8];
+volatile uint16_t linkZeroByteFrames;
+volatile uint16_t linkOneByteFrames;
+volatile uint8_t linkReply6, linkReply7;
+uint16_t linkStatusSeen;
+volatile uint8_t linkSent6, linkSent7;
+volatile uint16_t linkWriteCollisions;
 #endif
 
 namespace {
@@ -278,7 +284,7 @@ void serviceConsole(uint32_t now)
     consoleKeys.tick(now);
 #if defined(SERVICE_KEYBOARD_AVR_SPI)
     if (linkStatusPending && !consoleDisplay.busy() && !helpPosition) {
-        uint16_t frames, shortFrames, payload, wire, commands[8];
+        uint16_t frames, shortFrames, payload, wire, commands[8], zero, one, overflow;
         uint8_t received[8];
         uint8_t pins, control;
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
@@ -288,16 +294,21 @@ void serviceConsole(uint32_t now)
             wire = linkLastFrame;
             pins = PINB;
             control = SPCR;
+            zero = linkZeroByteFrames;
+            one = linkOneByteFrames;
+            overflow = lcdQueueOverflows;
         }
         for (uint8_t i = 0; i < 8; ++i) {
             ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { commands[i] = linkCommandFrame[i]; }
             received[i] = gsg_rx[i];
         }
         consoleDisplay.length = snprintf(consoleDisplay.frame, sizeof(consoleDisplay.frame),
-            "\r\nSPI SS=%u SPCR=%02X frames=%u short=%u payload_nonzero=%u wire=%04X\r\nCMD %04X %04X %04X %04X %04X %04X %04X %04X\r\nRX %02X %02X %02X %02X %02X %02X %02X %02X\r\n",
+            "\r\nSPI SS=%u SPCR=%02X frames=%u short=%u payload_nonzero=%u wire=%04X\r\nCMD %04X %04X %04X %04X %04X %04X %04X %04X\r\nRX %02X %02X %02X %02X %02X %02X %02X %02X\r\nbytes0=%u bytes1=%u overflow=%u TX=%02X/%02X sent=%02X/%02X seen=%04X OR=%02X/%02X WCOL=%u\r\n",
             !!(pins & _BV(PB2)), control, frames, shortFrames, payload, wire,
             commands[0], commands[1], commands[2], commands[3], commands[4], commands[5], commands[6], commands[7],
-            received[0], received[1], received[2], received[3], received[4], received[5], received[6], received[7]);
+            received[0], received[1], received[2], received[3], received[4], received[5], received[6], received[7], zero, one, overflow,
+            gsg_tx[0], gsg_tx[1], linkReply7, linkReply6, linkStatusSeen,
+            linkSent7, linkSent6, linkWriteCollisions);
         consoleDisplay.sent = 0;
         linkStatusPending = false;
     }
@@ -365,28 +376,38 @@ ISR(INT0_vect)
     const uint16_t frame = spiFrame;
     const uint8_t cmd = (frame >> 12) & 7;
     uint8_t reply = 0;
-    if (cmd == 5) reply = 0x30;
+    bool loadReply = false;
+    if (cmd == 5) { reply = 0x30; loadReply = true; }
     else if (machine_mode != 1) {
-        if (cmd == 6) reply = gsg_tx[1];
-        else if (cmd == 7) reply = gsg_tx[0];
+        if (cmd == 6) { reply = gsg_tx[1]; loadReply = true; }
+        else if (cmd == 7) { reply = gsg_tx[0]; loadReply = true; }
     } else {
-        if (cmd < 5) reply = gsg_tx[cmd];
-        else if (cmd == 7 && f_key_pending) reply = last_key | 0x80;
+        if (cmd < 5) { reply = gsg_tx[cmd]; loadReply = true; }
+        else if (cmd == 7 && f_key_pending) { reply = last_key | 0x80; loadReply = true; }
     }
     // EnST is a shift-register latch, not SPI SS. Reset SPI's byte phase
     // here so a partial idle transfer cannot reject the reply with WCOL.
-    const uint8_t control = SPCR;
-    SPCR = 0;
-    (void)SPSR;
-    (void)SPDR;
-    SPCR = control;
-    SPDR = reply;
+    if (loadReply) {
+        const uint8_t control = SPCR;
+        SPCR = 0;
+        (void)SPSR;
+        (void)SPDR;
+        SPCR = control;
+        SPDR = reply;
+        if (SPSR & _BV(WCOL)) ++linkWriteCollisions;
+        if (cmd == 6) linkSent6 |= reply;
+        if (cmd == 7) linkSent7 |= reply;
+        if (cmd == 6) linkReply6 = reply;
+        if (cmd == 7) linkReply7 = reply;
+    }
     const uint8_t next = (spiHead + 1) & 31;
     if (next != spiTail) {
         spiFrames[spiHead] = frame;
         spiHead = next;
     } else ++lcdQueueOverflows;
     if (spiBytes < 2) ++linkShortFrames;
+    if (spiBytes == 0) ++linkZeroByteFrames;
+    if (spiBytes == 1) ++linkOneByteFrames;
     spiBytes = 0;
     ++linkFrameCount;
 }
@@ -403,6 +424,8 @@ static void serviceSpiFrames()
     if (frame & 0x0ff0) ++linkPayloadFrames;
     uint8_t reply;
     firmware_receive(frameGsg4(frame), frameGsg5(frame), reply);
+    if (((frame >> 12) & 7) == 7)
+        linkStatusSeen |= uint16_t(1) << (gsg_rx[7] & 15);
     }
 }
 #else
@@ -644,6 +667,7 @@ void hardware_lcd_data(uint8_t value)
 }
 
 uint8_t hardware_lcd_address() { return display.address & 0x7f; }
+uint32_t hardware_millis() { return millis(); }
 
 void hardware_pause(uint16_t ticks)
 {
