@@ -11,7 +11,7 @@ class ConsoleKeys {
 public:
     enum Action : uint8_t { None, Help, Redraw, ToggleTerminal };
     ConsoleKeys() : head(0), tail(0), active(0), held(false), holdNext(false),
-                    escape(0), parameter(0), escapeSince(0), deadline(0) {}
+                    escape(0), parameter(0), initPrefix(0), escapeSince(0), deadline(0) {}
     Action input(uint8_t c, uint32_t now) {
         if (escape && uint32_t(now - escapeSince) > 100) escape = 0;
         if (c == 27) { escape = 1; parameter = 0; escapeSince = now; return None; }
@@ -30,6 +30,13 @@ public:
             return None;
         }
         if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (c == 'i') {
+            if (initPrefix == 2) { push(17); initPrefix = 0; }
+            else initPrefix = 1;
+            return None;
+        }
+        if (c == 'n' && initPrefix == 1) { initPrefix = 2; return None; }
+        initPrefix = 0;
         if (c == '+') { holdNext = true; return None; }
         if (c == '0' || c == ' ' || c == '-') {
             // Release is immediate and cancels queued taps/hold prefixes.
@@ -67,7 +74,7 @@ private:
     uint8_t queue[8];
     uint8_t head, tail, active;
     bool held, holdNext;
-    uint8_t escape, parameter;
+    uint8_t escape, parameter, initPrefix;
     uint32_t escapeSince, deadline;
     void push(uint8_t key) {
         const uint8_t next = (head + 1) & 7;

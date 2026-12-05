@@ -2,6 +2,7 @@
 #include "LinkProtocol.h"
 #if defined(SERVICE_KEYBOARD_AVR_SPI)
 #include <avr/interrupt.h>
+#include <util/atomic.h>
 #endif
 #if SERVICE_KEYBOARD_TFT
 #include "OpenSmartTft.h"
@@ -17,10 +18,17 @@
 #endif
 
 using namespace ServiceKeyboard;
+extern volatile bool f_key_pending;
+extern volatile uint8_t last_key;
 
 volatile uint16_t linkFrameCount;
 volatile uint16_t linkShortFrames;
 volatile uint16_t lcdQueueOverflows;
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+volatile uint16_t linkPayloadFrames;
+volatile uint16_t linkLastFrame;
+volatile uint16_t linkCommandFrame[8];
+#endif
 
 namespace {
 MachineShiftRegisters machineLink; // accessed only by non-nesting ISRs
@@ -54,15 +62,22 @@ const char consoleHelp[] PROGMEM =
     "W = Hoch / Up   O = OK   A = Links / Left\r\n"
     "S = Runter / Down   D = Rechts / Right\r\n"
     "X = F1+F4   Y = F2+Hoch\r\n"
+    "INI = initialize (same as Y)\r\n"
     "Tap: key (180ms). Hold: + then key. Release: 0, space or -.\r\n"
     "Arrows and terminal F1-F4 also work; CR/LF are ignored.\r\n"
     "? help   T toggle ANSI screen   R redraw\r\n"
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+    "L SPI link status (SS must be 0)\r\n"
+#endif
 #if !SERVICE_KEYBOARD_TFT
     "K toggle keypad ADC diagnostics (0..1023)\r\n"
 #endif
     "Mode 1=PROFITECH  2=old keyboard  3=no machine\r\n";
 const char *helpPosition = consoleHelp;
 bool helpPaused;
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+bool linkStatusPending;
+#endif
 #if !SERVICE_KEYBOARD_TFT
 ShieldButton stableButton = NoButton;
 ShieldButton candidateButton = NoButton;
@@ -232,6 +247,12 @@ void serviceConsole(uint32_t now)
 {
     for (uint8_t n = 0; n < 16 && Serial.available(); ++n) {
         const uint8_t c = Serial.read();
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+        if (c == 'l' || c == 'L') {
+            linkStatusPending = true;
+            continue;
+        }
+#endif
 #if !SERVICE_KEYBOARD_TFT
         if (c == 'k' || c == 'K') {
             keypadDebug = !keypadDebug;
@@ -255,6 +276,32 @@ void serviceConsole(uint32_t now)
         }
     }
     consoleKeys.tick(now);
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+    if (linkStatusPending && !consoleDisplay.busy() && !helpPosition) {
+        uint16_t frames, shortFrames, payload, wire, commands[8];
+        uint8_t received[8];
+        uint8_t pins, control;
+        ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+            frames = linkFrameCount;
+            shortFrames = linkShortFrames;
+            payload = linkPayloadFrames;
+            wire = linkLastFrame;
+            pins = PINB;
+            control = SPCR;
+        }
+        for (uint8_t i = 0; i < 8; ++i) {
+            ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { commands[i] = linkCommandFrame[i]; }
+            received[i] = gsg_rx[i];
+        }
+        consoleDisplay.length = snprintf(consoleDisplay.frame, sizeof(consoleDisplay.frame),
+            "\r\nSPI SS=%u SPCR=%02X frames=%u short=%u payload_nonzero=%u wire=%04X\r\nCMD %04X %04X %04X %04X %04X %04X %04X %04X\r\nRX %02X %02X %02X %02X %02X %02X %02X %02X\r\n",
+            !!(pins & _BV(PB2)), control, frames, shortFrames, payload, wire,
+            commands[0], commands[1], commands[2], commands[3], commands[4], commands[5], commands[6], commands[7],
+            received[0], received[1], received[2], received[3], received[4], received[5], received[6], received[7]);
+        consoleDisplay.sent = 0;
+        linkStatusPending = false;
+    }
+#endif
     if (!helpPosition && !helpPaused
 #if !SERVICE_KEYBOARD_TFT
         && !keypadDebug
@@ -293,8 +340,10 @@ void serviceConsole(uint32_t now)
 namespace {
 volatile uint16_t spiFrame;
 volatile uint8_t spiBytes;
+volatile uint16_t spiFrames[32];
+volatile uint8_t spiHead, spiTail;
 
-inline void spiReceiveByte()
+inline __attribute__((always_inline)) void spiReceiveByte()
 {
     const uint8_t value = SPDR; // SPSR must have been read first to clear SPIF.
     SPDR = 0; // U13 shifts zeros after the reply byte.
@@ -309,17 +358,52 @@ ISR(SPI_STC_vect)
     spiReceiveByte();
 }
 
-static void enableInterrupt()
+ISR(INT0_vect)
 {
     // INT0 has priority over SPI_STC: drain a just-completed byte first.
     if (SPSR & _BV(SPIF)) spiReceiveByte();
     const uint16_t frame = spiFrame;
+    const uint8_t cmd = (frame >> 12) & 7;
+    uint8_t reply = 0;
+    if (cmd == 5) reply = 0x30;
+    else if (machine_mode != 1) {
+        if (cmd == 6) reply = gsg_tx[1];
+        else if (cmd == 7) reply = gsg_tx[0];
+    } else {
+        if (cmd < 5) reply = gsg_tx[cmd];
+        else if (cmd == 7 && f_key_pending) reply = last_key | 0x80;
+    }
+    // EnST is a shift-register latch, not SPI SS. Reset SPI's byte phase
+    // here so a partial idle transfer cannot reject the reply with WCOL.
+    const uint8_t control = SPCR;
+    SPCR = 0;
+    (void)SPSR;
+    (void)SPDR;
+    SPCR = control;
+    SPDR = reply;
+    const uint8_t next = (spiHead + 1) & 31;
+    if (next != spiTail) {
+        spiFrames[spiHead] = frame;
+        spiHead = next;
+    } else ++lcdQueueOverflows;
     if (spiBytes < 2) ++linkShortFrames;
     spiBytes = 0;
     ++linkFrameCount;
+}
+
+static void serviceSpiFrames()
+{
+    for (uint8_t i = 0; i < 32 && spiTail != spiHead; ++i) {
+    const uint16_t frame = spiFrames[spiTail];
+    spiTail = (spiTail + 1) & 31;
+    linkLastFrame = frame;
+    linkCommandFrame[(frame >> 12) & 7] = frame;
+    // Only payload bits count here; command/address bits can be nonzero
+    // while an uninitialized machine is sending no payload.
+    if (frame & 0x0ff0) ++linkPayloadFrames;
     uint8_t reply;
-    if (firmware_receive(frameGsg4(frame), frameGsg5(frame), reply))
-        SPDR = reply;
+    firmware_receive(frameGsg4(frame), frameGsg5(frame), reply);
+    }
 }
 #else
 // ClockIn rising edge clocks both 4094s and U13, whose Q7 changes after the
@@ -379,6 +463,34 @@ static void SERVICE_KEYBOARD_ISR_ATTR enableInterrupt()
 }
 
 #endif // SERVICE_KEYBOARD_AVR_SPI
+
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+void hardware_initialization_level(bool active)
+{
+    static uint8_t savedControl, savedInterruptMask;
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        if (active) {
+            savedControl = SPCR;
+            savedInterruptMask = EIMSK;
+            EIMSK &= ~_BV(INT0);
+            // Release MISO from SPI so its GPIO latch can hold a constant
+            // high level through every incoming clock and enable pulse.
+            SPCR = 0;
+            PORTB |= _BV(PB4);
+        } else {
+            PORTB &= ~_BV(PB4);
+            spiFrame = 0;
+            spiBytes = 0;
+            (void)SPSR;
+            (void)SPDR;
+            SPDR = 0;
+            SPCR = savedControl;
+            EIFR = _BV(INTF0);
+            EIMSK = savedInterruptMask;
+        }
+    }
+}
+#endif
 
 void SERVICE_KEYBOARD_ISR_ATTR hardware_lcd_enqueue_isr(bool data, uint8_t value)
 {
@@ -448,9 +560,11 @@ void hardware_link_begin()
     (void)SPSR;
     (void)SPDR;
     SPDR = 0;
-    // Mode 0, MSB first: sample rising edges, change MISO on falling edges.
-    SPCR = _BV(SPE) | _BV(SPIE);
-    attachInterrupt(digitalPinToInterrupt(Board::enablePin), enableInterrupt, RISING);
+    // Mode 2 matches U13: change MISO on rising edges, sample on falling.
+    SPCR = _BV(SPE) | _BV(SPIE) | _BV(CPOL);
+    EICRA = (EICRA & ~(_BV(ISC00) | _BV(ISC01))) | _BV(ISC00) | _BV(ISC01);
+    EIFR = _BV(INTF0);
+    EIMSK |= _BV(INT0);
     SREG = savedSreg;
 #else
     detachInterrupt(digitalPinToInterrupt(Board::clockPin));
@@ -466,6 +580,9 @@ void hardware_link_begin()
 
 void hardware_service()
 {
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+    serviceSpiFrames();
+#endif
     // A single producer (machine ISR), single consumer (foreground) queue.
     // queueHead is published only after its entire 16-bit slot is written.
     for (uint8_t n = 0; n < queueSize; ++n) {

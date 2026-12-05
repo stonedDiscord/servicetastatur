@@ -184,6 +184,9 @@ void hardware_lcd_data(uint8_t value);
 uint8_t hardware_lcd_address();
 void SERVICE_KEYBOARD_ISR_ATTR hardware_lcd_enqueue_isr(bool data, uint8_t value);
 void hardware_pause(uint16_t ticks);
+#if defined(SERVICE_KEYBOARD_AVR_SPI)
+void hardware_initialization_level(bool active);
+#endif
 
 void firmware_begin();
 void firmware_run();
