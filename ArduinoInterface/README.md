@@ -16,6 +16,10 @@ Am Automaten
 | 2 | DataST | D11 |
 | 1 | 5V | VIN |
 
+![Verkabelung mit Display.](https://github.com/stonedDiscord/servicetastatur/blob/master/ArduinoInterface/schema_kp.png?raw=true)
+
+![Verkabelung ohne Display.](https://github.com/stonedDiscord/servicetastatur/blob/master/ArduinoInterface/schema_bb.png?raw=true)
+
 D10 muss am Displayshield abgetrennt werden und auf dem Arduino low sein.
 
 Die Stromversorgung nur anschließen falls der Ardunio nicht per USB angeschlossen ist.
