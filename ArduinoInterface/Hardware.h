@@ -38,12 +38,12 @@
 #endif
 #endif
 
-#if defined(__AVR_ATmega328P__)
+#if defined(__AVR_ATmega328P__) || defined(__AVR_ATmega32U4__)
 #define SERVICE_KEYBOARD_AVR_SPI 1
 #endif
 
-#if !defined(SERVICE_KEYBOARD_AVR_SPI) && !defined(ARDUINO_UNOR4_MINIMA) && !defined(SERVICE_KEYBOARD_NUCLEO_C542RC) && !defined(ARDUINO_ARCH_ESP32) && !defined(SERVICE_KEYBOARD_HOST_TEST)
-#error "Select an Arduino Uno/Nano ATmega328P, Uno R4 Minima, ST Nucleo C542RC or ESP32 WEMOS D1 R32."
+#if !defined(SERVICE_KEYBOARD_AVR_SPI) && !defined(ARDUINO_UNOR4_MINIMA) && !defined(SERVICE_KEYBOARD_NUCLEO_C542RC) && !defined(ARDUINO_ARCH_ESP32) && !defined(ARDUINO_ARCH_STM8) && !defined(SERVICE_KEYBOARD_HOST_TEST)
+#error "Select a supported board."
 #endif
 
 #ifndef SERVICE_KEYBOARD_TFT
@@ -131,8 +131,13 @@ constexpr uint8_t A0 = 14, A1 = 15, A2 = 16, A3 = 17, A4 = 18, A5 = 19;
 constexpr uint8_t keyPin = A0;
 #if defined(SERVICE_KEYBOARD_AVR_SPI)
 // Hardware SPI: MOSI input, SCK input, MISO output. SS (D10) stays low.
+#if defined(__AVR_ATmega32U4__)
+constexpr uint8_t inStPin = 14, clockPin = 15;
+constexpr uint8_t enablePin = 2, outStPin = 16;
+#else
 constexpr uint8_t inStPin = 11, clockPin = 13;
 constexpr uint8_t enablePin = 2, outStPin = 12;
+#endif
 #elif SERVICE_KEYBOARD_TFT
 constexpr uint8_t inStPin = 12, clockPin = 3;
 constexpr uint8_t enablePin = 2, outStPin = A5;
