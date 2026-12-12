@@ -16,6 +16,9 @@
 #define SERVICE_KEYBOARD_ISR_ATTR IRAM_ATTR
 #else
 #include <string.h>
+#if defined(__AVR__)
+#include <avr/pgmspace.h>
+#else
 #ifndef PROGMEM
 #define PROGMEM
 #endif
@@ -34,6 +37,7 @@
 #ifndef strlen_P
 #define strlen_P strlen
 #endif
+#endif // !__AVR__
 #define SERVICE_KEYBOARD_ISR_ATTR
 #endif
 #endif
@@ -176,12 +180,14 @@ static_assert(touchLeft != touchRight && touchTop != touchBottom, "Invalid touch
 #endif
 constexpr uint16_t debounceMs = 25;
 constexpr uint16_t lcdStepUs = 50;
-// Estimate for the reconstructed 8051 busy loops; tune against a hardware trace.
-constexpr uint8_t delayTickUs = 10;
+// ROM 0x06d6..0x06ea: 13 classic 8051 machine cycles per delay16
+// iteration. At the board's 11.0592 MHz crystal this is about 14.1 us.
+constexpr uint8_t delayTickUs = 14;
 }
 
 void hardware_begin();
 void hardware_service();
+uint32_t hardware_millis();
 void hardware_link_begin();
 uint8_t hardware_key();
 void hardware_lcd_command(uint8_t command);
