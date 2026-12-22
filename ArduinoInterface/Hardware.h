@@ -51,9 +51,15 @@
 #endif
 
 #ifndef SERVICE_KEYBOARD_TFT
-// Display type when a shield is enabled: LCD1602 keypad shield by default.
+// Select the display type when a shield is enabled.
 // Set to 1 here (or via a build flag) to use the RM68130 TFT/touch shield.
 #define SERVICE_KEYBOARD_TFT 0
+#endif
+
+// Set to 1 to compile the physical LCD1602 driver. Keeping this off lets
+// Arduino IDE builds work without installing LiquidCrystal.
+#ifndef SERVICE_KEYBOARD_LCD
+#define SERVICE_KEYBOARD_LCD 0
 #endif
 
 #if defined(SERVICE_KEYBOARD_AVR_SPI) && SERVICE_KEYBOARD_TFT

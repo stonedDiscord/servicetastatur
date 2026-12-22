@@ -25,8 +25,3 @@ D10 muss am Displayshield abgetrennt werden und auf dem Arduino low sein.
 Die Stromversorgung nur anschließen falls der Ardunio nicht per USB angeschlossen ist.
 Und dann bitte an VIN und nicht direkt 5V.
 GND befindet sich zwischen 5V und VIN am Shield falls es nicht beschriftet ist.
-
-## Arduino IDE
-Im Bibliotheksverwalter installieren:
-
-- LCD1602: **LiquidCrystal**

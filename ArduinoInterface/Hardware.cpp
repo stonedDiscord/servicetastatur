@@ -8,7 +8,9 @@
 #include "OpenSmartTft.h"
 #else
 #include "ShieldKeys.h"
+#if SERVICE_KEYBOARD_LCD
 #include <LiquidCrystal.h>
+#endif
 #include <stdio.h>
 #endif
 #include "VirtualLcd.h"
@@ -51,6 +53,7 @@ VirtualKeys keys;
 bool keypadDebug;
 uint16_t keypadAdc;
 uint32_t keypadDebugAt;
+#if SERVICE_KEYBOARD_LCD
 LiquidCrystal &physicalLcd()
 {
     // Construct after Arduino initializes GPIO/timers, and only with a shield.
@@ -59,6 +62,7 @@ LiquidCrystal &physicalLcd()
                              Board::lcdDataPins[2], Board::lcdDataPins[3]);
     return lcd;
 }
+#endif
 #endif
 ConsoleKeys consoleKeys;
 ConsoleDisplay consoleDisplay;
@@ -129,8 +133,13 @@ inline void SERVICE_KEYBOARD_ISR_ATTR outputBit() {
 // Physical bus timing belongs to LiquidCrystal; refresh stays incremental.
 void lcdWrite(bool data, uint8_t value)
 {
+#if SERVICE_KEYBOARD_LCD
     if (data) physicalLcd().write(value);
     else physicalLcd().command(value);
+#else
+    (void)data;
+    (void)value;
+#endif
 }
 
 bool overlayActive(uint32_t now)
@@ -546,15 +555,17 @@ void hardware_begin()
     if (Board::shieldEnabled) Tft::begin();
 #else
     // The six-pin constructor leaves the shield's D10 backlight untouched.
+#if SERVICE_KEYBOARD_LCD
     if (Board::shieldEnabled) {
         physicalLcd().begin(16, 2);
-#if defined(ARDUINO_ARCH_ESP32)
-        if (Board::keypadEnabled) {
-            pinMode(Board::keyPin, INPUT);
-            analogSetPinAttenuation(Board::keyPin, ADC_0db);
-        }
-#endif
     }
+#endif
+#if defined(ARDUINO_ARCH_ESP32)
+    if (Board::keypadEnabled) {
+        pinMode(Board::keyPin, INPUT);
+        analogSetPinAttenuation(Board::keyPin, ADC_0db);
+    }
+#endif
     memset(shown, 0xff, sizeof(shown));
 #endif
     // Interrupts are enabled by firmware_begin after all protocol state is reset.
@@ -626,7 +637,11 @@ void hardware_service()
 #if SERVICE_KEYBOARD_TFT
     if (Board::shieldEnabled) Tft::refresh(display, now);
 #else
+#if SERVICE_KEYBOARD_LCD
     if (Board::shieldEnabled) refreshDisplay(now);
+#else
+    (void)now;
+#endif
 #endif
 #if defined(ARDUINO_ARCH_ESP32)
     // Menu handlers may stay in their own loops; allow FreeRTOS idle tasks to
